@@ -1,0 +1,25 @@
+# Render blueprint: one web service runs the API and the embedded dispatch worker.
+# (Untested here; check field names against Render's current blueprint spec before use.)
+services:
+  - type: web
+    name: tomato-api
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - {key: EMBED_WORKER, value: "1"}
+      - {key: EVAL_MODE, value: "1"}
+      - {key: WEBHOOK_SECRET, value: whsec_aiopen_r2_test}
+      - {key: JWT_SECRET, generateValue: true}
+      - {key: ADMIN_BOOTSTRAP_KEY, generateValue: true}
+      - {key: ANTHROPIC_API_KEY, sync: false}
+      - {key: DATABASE_URL, fromDatabase: {name: tomato-db, property: connectionString}}
+      - {key: REDIS_URL, fromService: {type: keyvalue, name: tomato-redis, property: connectionString}}
+  - type: keyvalue
+    name: tomato-redis
+    plan: starter
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+databases:
+  - name: tomato-db
+    plan: basic-256mb
