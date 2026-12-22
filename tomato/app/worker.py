@@ -75,7 +75,6 @@ async def run(stop: asyncio.Event):
         tick(stop, 2.0, dispatch.reconcile, "reconcile"),
     )
 
-
 async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     await infra.init()
