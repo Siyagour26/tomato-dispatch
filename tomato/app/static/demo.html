@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tomato Live Console</title>
+<style>
+:root{--bg:#faf7f2;--card:#fff;--ink:#1d1b19;--mut:#6f6a64;--line:#e6e0d8;--red:#d6361f;--grn:#1f9d55;--amb:#c77c00;--blu:#2563eb}
+@media(prefers-color-scheme:dark){:root{--bg:#151311;--card:#201d1a;--ink:#f2eee9;--mut:#a39c93;--line:#37312b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,Segoe UI,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--card)}
+header h1{font-size:17px;margin:0;flex:1}.pill{padding:2px 10px;border-radius:99px;font-size:12px;background:var(--line);color:var(--mut)}.pill.ok{background:#1f9d5522;color:var(--grn)}
+main{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:14px;padding:14px;max-width:1300px;margin:auto}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:0 0 8px}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:6px 12px;border-radius:7px;cursor:pointer}
+button.p{background:var(--red);border-color:var(--red);color:#fff}button.g{background:var(--grn);border-color:var(--grn);color:#fff}
+button:disabled{opacity:.4;cursor:not-allowed}button:not(:disabled):hover{filter:brightness(.93)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}.mut{color:var(--mut);font-size:12px}
+label.it{display:flex;gap:6px;align-items:center;margin:2px 0}input[type=text]{flex:1;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink)}
+.chips{display:flex;gap:4px;flex-wrap:wrap}.chip{padding:3px 9px;border-radius:99px;font-size:12px;background:var(--line);color:var(--mut)}.chip.on{background:var(--grn);color:#fff}.chip.cur{background:var(--red);color:#fff}.chip.x{background:#777;color:#fff}
+.big{font-size:30px;font-weight:700}.rider{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0}.rider.mine{border-color:var(--red)}
+.offer{background:#d6361f14;border-radius:6px;padding:6px 8px;margin-top:6px}
+svg{width:100%;height:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+#log{height:230px;overflow:auto;font:12px/1.5 ui-monospace,Consolas,monospace}.l{padding:1px 0;border-bottom:1px dotted var(--line)}.l b{color:var(--mut);font-weight:400}.sse{color:var(--blu)}.err{color:var(--red)}.api{color:var(--grn)}
+#ans{margin-top:6px;padding:8px;background:var(--bg);border-radius:7px;min-height:34px}
+</style></head><body>
+<header><h1>🍅 Tomato Live Console</h1><span id="hp" class="pill">checking…</span><a href="/docs" class="pill" target="_blank">API docs</a><button id="reset">New demo</button></header>
+<main>
+<div class="col">
+ <div class="card"><h2>1 · Actors</h2><button class="p" id="setup">Create 3 riders, 1 restaurant, 1 customer</button>
+  <div class="mut" id="actors" style="margin-top:6px">Not created yet. Riders ping every 5 s automatically so they stay online.</div></div>
+ <div class="card"><h2>2 · Customer</h2><div id="menu"></div>
+  <div class="row"><button class="p" id="place">Place order</button><button id="pay">Pay (mock provider)</button><button id="cancel">Cancel</button></div></div>
+ <div class="card"><h2>3 · Restaurant</h2><button class="g" id="ready">Mark READY → starts dispatch</button></div>
+ <div class="card"><h2>4 · Riders</h2><div id="riders" class="mut">Create actors first.</div>
+  <div class="row"><label class="it"><input type="checkbox" id="drive"> Auto-drive assigned rider (sends pings, ETA updates live)</label></div></div>
+ <div class="card"><h2>5 · Support (AI, grounded in real order data)</h2>
+  <div class="row"><button data-q="Where is my order?">Where is my order?</button><button data-q="Why is it late?">Why is it late?</button></div>
+  <div class="row"><input type="text" id="q" placeholder="Ask anything about the order"><button id="ask">Ask</button></div><div id="ans" class="mut">—</div></div>
+</div>
+<div class="col">
+ <div class="card"><h2>Order</h2><div id="order" class="mut">No order yet.</div></div>
+ <div class="card"><h2>Live map (from live SSE events)</h2><svg id="map" viewBox="0 0 640 360"></svg></div>
+ <div class="card"><h2>Event log: blue = live stream, green = API calls, red = errors</h2><div id="log"></div></div>
+</div></main>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const NEAR={lat:22.7196,lng:75.8577},MENU=[['Paneer Butter Masala',180],['Butter Naan',40],['Masala Dosa',120],['Sweet Lassi',60]];
+const STEPS=['PLACED','ACCEPTED','READY','PICKED_UP','DELIVERED'];
+const S={a:null,order:null,es:null,eta:null,pos:{},trail:[],offers:{},sig:''};
+const cust=()=>S.a.customers[0],rest=()=>S.a.restaurants[0],rider=id=>S.a.riders.find(r=>r.id===id);
+function log(k,m){const d=document.createElement('div');d.className='l '+k;d.innerHTML='<b>'+new Date().toLocaleTimeString()+'</b> '+esc(m);const L=$('#log');L.prepend(d);while(L.children.length>150)L.lastChild.remove()}
+async function api(p,{method='GET',token,body,headers,quiet}={}){
+ const r=await fetch(p,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...headers},body:body?JSON.stringify(body):undefined});
+ let data=null;try{data=await r.json()}catch(e){}
+ if(!r.ok||(!quiet&&method!=='GET'))log(r.ok?'api':'err',method+' '+p.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g,m=>m.slice(0,6))+' → '+r.status+(!r.ok&&data&&data.error?' '+data.error.code:''));
+ return{ok:r.ok,status:r.status,data}}
+MENU.forEach((m,i)=>$('#menu').insertAdjacentHTML('beforeend','<label class="it"><input type="checkbox" id="m'+i+'" '+(i<2?'checked':'')+'> '+m[0]+' <span class="mut">₹'+m[1]+'</span></label>'));
+
+async function setup(){
+ closeES();const r=await api('/api/eval/actors',{method:'POST',body:{riders:3,restaurants:1,customers:1,near:NEAR,rider_capacity:2}});
+ if(!r.ok){alert('Setup failed. Is EVAL_MODE=1 set?');return}
+ S.a=r.data;S.order=null;S.eta=null;S.trail=[];S.pos={};S.offers={};
+ S.a.riders.forEach(x=>S.pos[x.id]={lat:x.lat,lng:x.lng});
+ await Promise.all(S.a.riders.map(x=>ping(x,true)));
+ $('#actors').textContent='Ready: '+S.a.riders.length+' riders (capacity 2), restaurant '+rest().id.slice(0,6)+', customer '+cust().id.slice(0,6);
+ $('#ans').textContent='—';render();}
+const ping=(r,q)=>{const p=S.pos[r.id];return api('/api/riders/'+r.id+'/location',{method:'POST',token:r.token,body:{lat:p.lat,lng:p.lng},quiet:q})};
+setInterval(()=>{if(S.a)S.a.riders.forEach(r=>ping(r,true))},5000);
+
+async function place(){
+ const items=MENU.filter((m,i)=>$('#m'+i).checked).map(m=>({name:m[0],quantity:1,price:m[1]}));
+ if(!items.length)return alert('Pick at least one item');
+ const key=crypto.randomUUID?crypto.randomUUID():Date.now()+''+Math.random();
+ const r=await api('/api/orders',{method:'POST',token:cust().token,headers:{'Idempotency-Key':key},body:{restaurant_id:rest().id,items}});
+ if(!r.ok)return;S.order=r.data;S.eta=null;S.trail=[];openES();render();}
+async function setStatus(tok,st){await api('/api/orders/'+S.order.id+'/status',{method:'POST',token:tok,body:{status:st}});refresh()}
+async function pay(){await api('/api/payments/mock/pay',{method:'POST',token:cust().token,body:{order_id:S.order.id}});setTimeout(refresh,1600)}
+async function refresh(){
+ if(!S.order||!S.a)return;const r=await api('/api/orders/'+S.order.id,{token:cust().token,quiet:true});
+ if(r.ok){S.order=r.data;if(r.data.eta_seconds!=null)S.eta=r.data.eta_seconds}render()}
+setInterval(refresh,2500);
+
+async function pollOffers(){
+ if(!S.a||!S.order||S.order.status!=='READY'||S.order.rider_id){if(Object.keys(S.offers).length){S.offers={};render()}return}
+ for(const r of S.a.riders){const x=await api('/api/riders/'+r.id+'/offers',{token:r.token,quiet:true});S.offers[r.id]=x.ok?x.data.offers.filter(o=>o.order_id===S.order.id):[]}
+ render()}
+setInterval(pollOffers,1000);
+async function offer(rid,oid,act){await api('/api/riders/'+rid+'/offers/'+oid+'/'+act,{method:'POST',token:rider(rid).token});S.offers={};refresh()}
+setInterval(()=>document.querySelectorAll('.cd').forEach(e=>e.textContent=Math.max(0,Math.round((new Date(e.dataset.exp)-Date.now())/1000))),500);
+
+setInterval(async()=>{
+ if(!$('#drive').checked||!S.order||!S.order.rider_id)return;const st=S.order.status;if(st!=='READY'&&st!=='PICKED_UP')return;
+ const rd=rider(S.order.rider_id),p=S.pos[rd.id],t=st==='PICKED_UP'?S.order.delivery:S.order.pickup;
+ const dx=t.lat-p.lat,dy=t.lng-p.lng,d=Math.hypot(dx,dy);if(d<0.0004)return;
+ const k=Math.min(1,0.0006/d);p.lat+=dx*k;p.lng+=dy*k;S.trail.push([p.lat,p.lng]);await ping(rd,true);draw()},1200);
+
+function closeES(){if(S.es){S.es.close();S.es=null}}
+function openES(){
+ closeES();S.es=new EventSource('/api/orders/'+S.order.id+'/track?token='+cust().token);
+ ['snapshot','status','rider_assigned','rider_location','eta'].forEach(ev=>S.es.addEventListener(ev,e=>{
+  const d=JSON.parse(e.data);let m='';
+  if(ev==='snapshot'){S.order=d;m=d.status}
+  if(ev==='status'){m=d.status;refresh()}
+  if(ev==='rider_assigned'){m='rider '+d.rider_id.slice(0,6);S.eta=d.eta_seconds;refresh()}
+  if(ev==='rider_location'){S.pos[d.rider_id]={lat:d.lat,lng:d.lng};m=d.lat.toFixed(4)+', '+d.lng.toFixed(4)}
+  if(ev==='eta'){S.eta=d.eta_seconds;m=d.eta_seconds+' s'}
+  log('sse',ev+' '+m);render()}));
+ S.es.onerror=()=>log('err','stream interrupted, reconnecting…')}
+
+async function ask(q){
+ if(!S.a)return;const r=await api('/api/support/ask',{method:'POST',token:cust().token,body:{question:q,order_id:S.order?S.order.id:undefined}});
+ $('#ans').textContent=r.ok?r.data.answer+'  ['+r.data.mode+']':'Error '+r.status}
+
+function render(){
+ const o=S.order,has=!!S.a,st=o&&o.status;
+ $('#place').disabled=!has;$('#pay').disabled=!(o&&st==='PLACED'&&o.payment_status!=='PAID');
+ $('#cancel').disabled=!(o&&['PLACED','ACCEPTED'].includes(st));$('#ready').disabled=!(o&&st==='ACCEPTED');
+ if(!o){$('#order').textContent=has?'No order yet. Place one from the Customer card.':'No order yet.'}
+ else{const i=STEPS.indexOf(st),chips=st==='CANCELLED'?'<span class="chip x">CANCELLED</span>':STEPS.map((s,j)=>'<span class="chip '+(j<i?'on':j===i?'cur':'')+'">'+s+'</span>').join('');
+  const eta=S.eta!=null&&!['DELIVERED','CANCELLED'].includes(st)?'<div class="big">ETA '+Math.max(1,Math.round(S.eta/60))+' min</div>':st==='DELIVERED'?'<div class="big" style="color:var(--grn)">Delivered ✓</div>':'';
+  $('#order').innerHTML='<div class="chips">'+chips+'</div>'+eta+'<div class="mut">#'+o.id.slice(0,8)+' · ₹'+o.total+' · payment '+o.payment_status+' · rider '+(o.rider_id?o.rider_id.slice(0,6):'not assigned yet')+'</div>'}
+ renderRiders();draw()}
+function renderRiders(){
+ if(!S.a)return;const o=S.order;
+ const h=S.a.riders.map((r,i)=>{const mine=o&&o.rider_id===r.id,of=(S.offers[r.id]||[]).map(x=>'<div class="offer">Offer for this order · expires in <span class="cd" data-exp="'+x.expires_at+'"></span>s <button class="g" data-a="accept" data-r="'+r.id+'" data-o="'+x.offer_id+'">Accept</button> <button data-a="decline" data-r="'+r.id+'" data-o="'+x.offer_id+'">Decline</button></div>').join('');
+  const acts=mine&&o.status==='READY'?'<button data-a="pick" class="p">Picked up</button>':mine&&o.status==='PICKED_UP'?'<button data-a="done" class="p">Delivered</button>':'';
+  return'<div class="rider '+(mine?'mine':'')+'"><b>Rider '+(i+1)+'</b> <span class="mut">'+r.id.slice(0,6)+(mine?' · assigned':'')+'</span> '+acts+of+'</div>'}).join('');
+ if(h!==S.sig){S.sig=h;$('#riders').innerHTML=h}}
+$('#riders').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.a==='pick')setStatus(rider(S.order.rider_id).token,'PICKED_UP');
+ else if(b.dataset.a==='done')setStatus(rider(S.order.rider_id).token,'DELIVERED');
+ else offer(b.dataset.r,b.dataset.o,b.dataset.a)});
+
+function draw(){
+ const svg=$('#map');if(!S.a){svg.innerHTML='';return}
+ const R=rest(),C=S.order?S.order.delivery:cust(),pts=[R,C,...Object.values(S.pos)];
+ const la=pts.map(p=>p.lat),ln=pts.map(p=>p.lng),a0=Math.min(...la)-.003,a1=Math.max(...la)+.003,n0=Math.min(...ln)-.003,n1=Math.max(...ln)+.003;
+ const X=p=>(p.lng-n0)/(n1-n0)*600+20,Y=p=>340-(p.lat-a0)/(a1-a0)*320;
+ const T=(p,t,s)=>'<text x="'+X(p)+'" y="'+(Y(p)+6)+'" font-size="'+s+'" text-anchor="middle">'+t+'</text>';
+ let h='<line x1="'+X(R)+'" y1="'+Y(R)+'" x2="'+X(C)+'" y2="'+Y(C)+'" stroke="#999" stroke-dasharray="5 5"/>';
+ if(S.trail.length>1)h+='<polyline fill="none" stroke="#d6361f" stroke-width="3" points="'+S.trail.map(t=>X({lng:t[1]})+','+Y({lat:t[0]})).join(' ')+'"/>';
+ h+=T(R,'🍳',26)+T(C,'🏠',26);
+ S.a.riders.forEach((r,i)=>{const p=S.pos[r.id],m=S.order&&S.order.rider_id===r.id;
+  h+='<circle cx="'+X(p)+'" cy="'+Y(p)+'" r="'+(m?15:11)+'" fill="'+(m?'#d6361f':'#2563eb')+'"/><text x="'+X(p)+'" y="'+(Y(p)+4)+'" font-size="11" fill="#fff" text-anchor="middle">R'+(i+1)+'</text>'});
+ svg.innerHTML=h}
+
+$('#setup').onclick=setup;$('#place').onclick=place;$('#pay').onclick=pay;
+$('#ready').onclick=()=>setStatus(rest().token,'READY');$('#cancel').onclick=()=>setStatus(cust().token,'CANCELLED');
+$('#reset').onclick=()=>{closeES();S.a=null;S.order=null;S.sig='';$('#riders').textContent='Create actors first.';$('#actors').textContent='Not created yet.';render()};
+document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>ask(b.dataset.q));
+$('#ask').onclick=()=>$('#q').value&&ask($('#q').value);
+async function health(){try{const r=await fetch('/health');$('#hp').textContent=r.ok?'API online':'API error';$('#hp').className='pill'+(r.ok?' ok':'')}catch(e){$('#hp').textContent='API offline'}}
+health();setInterval(health,5000);render();
+</script></body></html>
